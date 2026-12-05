@@ -2,14 +2,18 @@
 Type=Application
 Name=PearTools
 GenericName=System Tools
-Comment=Fix drivers and settings, clean junk files, manage drives
+Comment=Date and time, keyboard and login settings, fixes, cleaning and drives
 Exec=peartools
 Icon=bleachbit
 Terminal=false
 Categories=System;
-Keywords=setup;drivers;firmware;fix;clean;cache;temp;junk;disk;drive;mount;unmount;rename;partition;
+Keywords=settings;time;date;clock;24-hour;time zone;keyboard;layout;autologin;lock screen;hostname;computer name;profile picture;avatar;pear id;account;sign in;setup;drivers;firmware;fix;clean;cache;temp;junk;disk;drive;mount;unmount;rename;partition;
 StartupWMClass=xyz.pearos.PearTools
-Actions=Setup;Cleaner;Drives;
+Actions=Settings;Setup;Cleaner;Drives;Account;
+
+[Desktop Action Settings]
+Name=Settings
+Exec=peartools --settings
 
 [Desktop Action Setup]
 Name=Setup
@@ -22,3 +26,7 @@ Exec=peartools --cleaner
 [Desktop Action Drives]
 Name=Drives
 Exec=peartools --drives
+
+[Desktop Action Account]
+Name=Pear ID Account
+Exec=peartools --account

@@ -2,11 +2,14 @@
 """PearTools for pearOS Debian Edition.
 
 Tabs:
+  Settings - working versions of pearOS Settings pages that don't apply (time, clock,
+             keyboard, login and lock screen, computer name, recent files)
   Setup   - scan hardware and system, then apply or undo fixes you choose
   Cleaner - scan and clean caches, temp files, trash and other junk
   Drives  - see every drive, open it, mount/unmount it, rename it
+  Account - sign in to Pear ID (compatible with pearOS Settings)
 
-Usage: peartools [--setup | --drives | --cleaner] [--rename PATH]
+Usage: peartools [--settings | --setup | --cleaner | --drives | --account] [--rename PATH]
 """
 import os
 import subprocess
@@ -21,13 +24,326 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import cleaner_core as cc  # noqa: E402
 import drives_core as dc  # noqa: E402
 import fixes_core as fc  # noqa: E402
+import account_core as ac  # noqa: E402
+import settings_core as sc  # noqa: E402
 
 APP_ID = "xyz.pearos.PearTools"
+
+
+# -------------------------------------------------------------------- Settings
+def _search_combo(title, items, subtitle=None):
+    """Adw.ComboRow over a list of strings, with type-to-search."""
+    model = Gtk.StringList.new(items)
+    row = Adw.ComboRow(title=title, model=model, enable_search=True,
+                       expression=Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+    if subtitle:
+        row.set_subtitle(subtitle)
+    return row
+
+
+class SettingsPage(Gtk.Box):
+    """Settings that pearOS Settings shows but doesn't apply on Plasma 6 / Wayland."""
+
+    def __init__(self, toast):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.toast = toast
+        self.loaded = False
+        self.busy = False  # True while filling in values, so handlers don't fire
+        page = Adw.PreferencesPage(vexpand=True)
+        self.page = page
+        self.append(page)
+
+        # date & time
+        g = Adw.PreferencesGroup(title="Date &amp; Time",
+                                 description="Changes the system clock. Asks for your password.")
+        self.ntp = Adw.SwitchRow(title="Set time automatically")
+        self.ntp.connect("notify::active", self.on_ntp)
+        self.tz_names = []
+        self.tz = _search_combo("Time zone", [])
+        self.tz.connect("notify::selected", self.on_tz)
+        self.now_row = Adw.ActionRow(title="Date and time")
+        self.set_btn = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
+        self.set_btn.connect("clicked", self.ask_time)
+        self.now_row.add_suffix(self.set_btn)
+        for w in (self.ntp, self.tz, self.now_row):
+            g.add(w)
+        page.add(g)
+
+        g = Adw.PreferencesGroup(title="Clock",
+                                 description="Applies to the menu bar clock, KDE apps and GTK apps.")
+        self.h24 = Adw.SwitchRow(title="24-hour time", subtitle="Off shows 3:45 PM")
+        self.secs = Adw.SwitchRow(title="Show seconds")
+        self.h24.connect("notify::active", self.on_clock)
+        self.secs.connect("notify::active", self.on_clock)
+        g.add(self.h24)
+        g.add(self.secs)
+        page.add(g)
+
+        # keyboard
+        self.kb = Adw.PreferencesGroup(
+            title="Keyboard Layouts",
+            description="With more than one layout, switch with Meta+Alt+K or the menu bar.")
+        self.kb_rows = []
+        self.all_layouts = [x for x in sc.all_layouts() if x[0] != "custom"]
+        self.add_layout = _search_combo("Add a layout", [n for _, n in self.all_layouts])
+        codes = [c for c, _ in self.all_layouts]
+        if "us" in codes:
+            self.add_layout.set_selected(codes.index("us"))
+        add = Gtk.Button(icon_name="list-add-symbolic", valign=Gtk.Align.CENTER,
+                         tooltip_text="Add this layout")
+        add.add_css_class("flat")
+        add.connect("clicked", self.on_add_layout)
+        self.add_layout.add_suffix(add)
+        self.kb.add(self.add_layout)
+        page.add(self.kb)
+
+        # login & lock
+        g = Adw.PreferencesGroup(title="Login &amp; Lock Screen")
+        self.autologin = Adw.SwitchRow(title="Log in automatically",
+                                       subtitle="Skip the login screen at startup. Asks for your password.")
+        self.autologin.connect("notify::active", self.on_autologin)
+        self.autolock = Adw.SwitchRow(title="Lock screen automatically")
+        self.timeout = Adw.SpinRow.new_with_range(1, 120, 1)
+        self.timeout.set_title("Lock after (minutes of inactivity)")
+        self.resume = Adw.SwitchRow(title="Lock after waking from sleep")
+        self.autolock.connect("notify::active", self.on_lock)
+        self.timeout.connect("notify::value", self.on_lock)
+        self.resume.connect("notify::active", self.on_lock)
+        for w in (self.autologin, self.autolock, self.timeout, self.resume):
+            g.add(w)
+        page.add(g)
+
+        # computer name
+        g = Adw.PreferencesGroup(title="Computer Name",
+                                 description="How this computer appears on the network and to Bluetooth "
+                                             "devices. Asks for your password.")
+        self.host = Adw.EntryRow(title="Name", show_apply_button=True)
+        self.host.connect("apply", self.on_host)
+        g.add(self.host)
+        page.add(g)
+
+        # privacy
+        g = Adw.PreferencesGroup(title="Privacy")
+        self.recent = Adw.SwitchRow(title="Remember recent files",
+                                    subtitle="Recent files in apps and the app launcher")
+        self.recent.connect("notify::active", self.on_recent)
+        clear = Adw.ActionRow(title="Clear recent files list")
+        cb = Gtk.Button(label="Clear", valign=Gtk.Align.CENTER)
+        cb.connect("clicked", lambda *_: (sc.clear_recent_files(), self.toast("Recent files cleared")))
+        clear.add_suffix(cb)
+        g.add(self.recent)
+        g.add(clear)
+        page.add(g)
+
+        GLib.timeout_add_seconds(20, self.tick)
+
+    # -- loading
+    def load(self):
+        self.loaded = True
+
+        def work():
+            st = {}
+            for key, fn in (("time", sc.time_state), ("tzs", sc.timezones), ("clock", sc.clock_state),
+                            ("layouts", sc.layouts), ("autologin", sc.autologin_user),
+                            ("lock", sc.lock_state), ("host", sc.hostname),
+                            ("recent", sc.recent_files)):
+                try:
+                    st[key] = fn()
+                except Exception as e:  # one broken service shouldn't hide the rest
+                    st[key] = None
+                    print(f"settings: {key}: {e}", file=sys.stderr)
+            GLib.idle_add(lambda: (self.show(st), False)[1])
+        threading.Thread(target=work, daemon=True).start()
+
+    def show(self, st):
+        self.busy = True
+        t = st["time"]
+        if t:
+            self.ntp.set_active(t["ntp"])
+            self.ntp.set_sensitive(t["can_ntp"])
+            self.ntp.set_subtitle("Synced with internet time" if t["synced"] else
+                                  "Not synced yet" if t["ntp"] else "")
+            self.set_btn.set_sensitive(not t["ntp"])
+            self.set_btn.set_tooltip_text(None if not t["ntp"] else
+                                          "Turn off “Set time automatically” first")
+        if st["tzs"]:
+            self.tz_names = list(st["tzs"])
+            self.tz.set_model(Gtk.StringList.new([n.replace("_", " ") for n in self.tz_names]))
+            if t and t["timezone"] in self.tz_names:
+                self.tz.set_selected(self.tz_names.index(t["timezone"]))
+        if st["clock"]:
+            self.h24.set_active(st["clock"]["h24"])
+            self.secs.set_active(st["clock"]["seconds"])
+        self.show_layouts(st["layouts"] or ["us"])
+        self.autologin.set_active(bool(st["autologin"]))
+        if st["lock"]:
+            self.autolock.set_active(st["lock"]["autolock"])
+            self.timeout.set_value(st["lock"]["timeout"])
+            self.resume.set_active(st["lock"]["on_resume"])
+            self.timeout.set_sensitive(st["lock"]["autolock"])
+        self.host.set_text(st["host"] or "")
+        if st["recent"] is not None:
+            self.recent.set_active(st["recent"])
+        self.busy = False
+        self.tick()
+        self.page.scroll_to_top()
+
+    def tick(self):
+        self.now_row.set_subtitle(GLib.DateTime.new_now_local().format("%A %-d %B %Y, %X"))
+        return True
+
+    def reload(self, *_):
+        self.loaded = False
+        self.load()
+
+    def _done(self, ok_msg):
+        def done(err):
+            self.toast(err or ok_msg)
+            self.reload()
+        return done
+
+    # -- date & time
+    def on_ntp(self, *_):
+        if not self.busy:
+            sc.set_ntp(self.ntp.get_active(),
+                       self._done("Automatic time " + ("on" if self.ntp.get_active() else "off")))
+
+    def on_tz(self, *_):
+        i = self.tz.get_selected()
+        if self.busy or i >= len(self.tz_names):
+            return
+        tz = self.tz_names[i]
+        sc.set_timezone(tz, self._done(f"Time zone set to {tz.replace('_', ' ')}"))
+
+    def ask_time(self, *_):
+        now = GLib.DateTime.new_now_local()
+        cal = Gtk.Calendar()
+        hour = Adw.SpinRow.new_with_range(0, 23, 1)
+        hour.set_title("Hour")
+        hour.set_value(now.get_hour())
+        minute = Adw.SpinRow.new_with_range(0, 59, 1)
+        minute.set_title("Minute")
+        minute.set_value(now.get_minute())
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        rows.add_css_class("boxed-list")
+        rows.append(hour)
+        rows.append(minute)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.append(cal)
+        box.append(rows)
+        dlg = Adw.AlertDialog(heading="Set Date and Time", extra_child=box)
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("set", "Set")
+        dlg.set_response_appearance("set", Adw.ResponseAppearance.SUGGESTED)
+
+        def resp(_d, r):
+            if r != "set":
+                return
+            d = cal.get_date()
+            dt = GLib.DateTime.new_local(d.get_year(), d.get_month(), d.get_day_of_month(),
+                                         int(hour.get_value()), int(minute.get_value()), 0)
+            sc.set_time(dt, self._done("Date and time set"))
+        dlg.connect("response", resp)
+        dlg.present(self.get_root())
+
+    def on_clock(self, *_):
+        if self.busy:
+            return
+        try:
+            sc.set_clock(self.h24.get_active(), self.secs.get_active())
+            self.toast("Clock updated")
+        except sc.SettingsError as e:
+            self.toast(str(e))
+
+    # -- keyboard
+    def show_layouts(self, codes):
+        self.layouts = list(codes)
+        names = dict(self.all_layouts)
+        for r in self.kb_rows:
+            self.kb.remove(r)
+        self.kb_rows = []
+        for i, code in enumerate(self.layouts):
+            row = Adw.ActionRow(title=names.get(code, code), subtitle=code)
+            if i == 0:
+                row.set_subtitle(f"{code} · default")
+            if len(self.layouts) > 1:
+                if i > 0:
+                    up = Gtk.Button(icon_name="go-up-symbolic", valign=Gtk.Align.CENTER,
+                                    tooltip_text="Make default" if i == 1 else "Move up")
+                    up.add_css_class("flat")
+                    up.connect("clicked", lambda _b, i=i: self.move_layout(i))
+                    row.add_suffix(up)
+                rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                                tooltip_text="Remove")
+                rm.add_css_class("flat")
+                rm.connect("clicked", lambda _b, c=code: self.save_layouts(
+                    [x for x in self.layouts if x != c]))
+                row.add_suffix(rm)
+            self.kb_rows.append(row)
+        # keep "Add a layout" last
+        self.kb.remove(self.add_layout)
+        for r in self.kb_rows:
+            self.kb.add(r)
+        self.kb.add(self.add_layout)
+
+    def move_layout(self, i):
+        lst = list(self.layouts)
+        lst[i - 1], lst[i] = lst[i], lst[i - 1]
+        self.save_layouts(lst)
+
+    def on_add_layout(self, *_):
+        code = self.all_layouts[self.add_layout.get_selected()][0]
+        if code in self.layouts:
+            self.toast("That layout is already added")
+            return
+        if len(self.layouts) >= 4:
+            self.toast("You can use up to 4 layouts")
+            return
+        self.save_layouts(self.layouts + [code])
+
+    def save_layouts(self, codes):
+        try:
+            sc.set_layouts(codes)
+        except sc.SettingsError as e:
+            self.toast(str(e))
+            return
+        self.show_layouts(codes)
+        self.toast("Keyboard layouts updated")
+
+    # -- login & lock
+    def on_autologin(self, *_):
+        if not self.busy:
+            on = self.autologin.get_active()
+            sc.set_autologin(on, self._done("Automatic login " + ("on" if on else "off")))
+
+    def on_lock(self, *_):
+        self.timeout.set_sensitive(self.autolock.get_active())
+        if self.busy:
+            return
+        try:
+            sc.set_lock(self.autolock.get_active(), int(self.timeout.get_value()),
+                        self.resume.get_active())
+        except sc.SettingsError as e:
+            self.toast(str(e))
+
+    # -- computer name
+    def on_host(self, *_):
+        name = self.host.get_text().strip()
+        sc.set_hostname(name, self._done(f"Computer renamed to {name}. Restart apps to see it everywhere."))
+
+    # -- privacy
+    def on_recent(self, *_):
+        if self.busy:
+            return
+        try:
+            sc.set_recent_files(self.recent.get_active())
+        except sc.SettingsError as e:
+            self.toast(str(e))
 
 
 # --------------------------------------------------------------------- Cleaner
@@ -539,19 +855,252 @@ class SetupPage(Gtk.Box):
         return False
 
 
+# --------------------------------------------------------------------- Account
+class AccountPage(Gtk.Box):
+    """Pear ID sign-in, compatible with pearOS Settings."""
+
+    def __init__(self, toast):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.toast = toast
+        self.checked = False
+        self.user = None
+
+        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=18,
+                       margin_bottom=6, halign=Gtk.Align.CENTER)
+        self.avatar = Adw.Avatar(size=96, show_initials=True, halign=Gtk.Align.CENTER)
+        pic_btn = Gtk.Button(child=self.avatar, tooltip_text="Change profile picture",
+                             halign=Gtk.Align.CENTER)
+        pic_btn.add_css_class("flat")
+        pic_btn.add_css_class("circular")
+        pic_btn.connect("clicked", self.pick_picture)
+        self.name = Gtk.Label()
+        self.name.add_css_class("title-2")
+        self.mail = Gtk.Label()
+        self.mail.add_css_class("dim-label")
+        pics = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+        change = Gtk.Button(label="Change Picture…")
+        change.add_css_class("pill")
+        change.connect("clicked", self.pick_picture)
+        self.remove_pic = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Remove picture")
+        self.remove_pic.add_css_class("circular")
+        self.remove_pic.connect("clicked", self.remove_picture)
+        pics.append(change)
+        pics.append(self.remove_pic)
+        for w in (pic_btn, self.name, self.mail, pics):
+            head.append(w)
+        self.append(head)
+        self.show_identity()
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
+
+        busy = Adw.StatusPage(title="Pear ID")
+        busy.set_child(Gtk.Spinner(spinning=True, width_request=40, height_request=40))
+        self.stack.add_named(busy, "busy")
+
+        # signed out
+        out = Adw.PreferencesPage()
+        form = Adw.PreferencesGroup(title="Sign in with Pear ID",
+                                    description="Your pearOS account. Signing in here also signs you "
+                                                "in to pearOS Settings.")
+        self.email = Adw.EntryRow(title="Email")
+        self.email.set_input_purpose(Gtk.InputPurpose.EMAIL)
+        self.password = Adw.PasswordEntryRow(title="Password")
+        self.password.connect("entry-activated", self.sign_in)
+        self.email.connect("entry-activated", lambda *_: self.password.grab_focus())
+        self.sync = Adw.SwitchRow(title="Sync my app list",
+                                  subtitle="Uploads the names of your installed apps to Pear ID "
+                                           "(what pearOS Settings does). Off by default.")
+        form.add(self.email)
+        form.add(self.password)
+        form.add(self.sync)
+        out.add(form)
+        acts = Adw.PreferencesGroup()
+        btns = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=6)
+        self.signin_btn = Gtk.Button(label="Sign In")
+        self.signin_btn.add_css_class("suggested-action")
+        self.signin_btn.add_css_class("pill")
+        self.signin_btn.connect("clicked", self.sign_in)
+        create = Gtk.Button(label="Create a Pear ID…")
+        create.add_css_class("pill")
+        create.connect("clicked", lambda *_: self.open_site())
+        btns.append(self.signin_btn)
+        btns.append(create)
+        acts.add(btns)
+        forgot = Gtk.LinkButton(uri=ac.WEBSITE, label="Forgot your password?")
+        acts.add(forgot)
+        out.add(acts)
+        self.stack.add_named(out, "out")
+
+        # signed in
+        inn = Adw.PreferencesPage()
+        g2 = Adw.PreferencesGroup(title="Pear ID")
+        sync_row = Adw.ActionRow(title="Sync app list now",
+                                 subtitle="Uploads the names of your installed apps to Pear ID")
+        sync_btn = Gtk.Button(label="Sync", valign=Gtk.Align.CENTER)
+        sync_btn.connect("clicked", lambda *_: self.do_sync())
+        sync_row.add_suffix(sync_btn)
+        site_row = Adw.ActionRow(title="Manage account and devices",
+                                 subtitle="Opens account.pearos.xyz", activatable=True)
+        site_row.add_suffix(Gtk.Image(icon_name="adw-external-link-symbolic"))
+        site_row.connect("activated", lambda *_: self.open_site())
+        g2.add(sync_row)
+        g2.add(site_row)
+        inn.add(g2)
+        g3 = Adw.PreferencesGroup()
+        so = Gtk.Button(label="Sign Out", halign=Gtk.Align.CENTER)
+        so.add_css_class("destructive-action")
+        so.add_css_class("pill")
+        so.connect("clicked", self.confirm_sign_out)
+        g3.add(so)
+        inn.add(g3)
+        self.stack.add_named(inn, "in")
+
+        offline = Adw.StatusPage(icon_name="network-offline-symbolic", title="Can't reach Pear ID")
+        retry = Gtk.Button(label="Try Again", halign=Gtk.Align.CENTER)
+        retry.add_css_class("pill")
+        retry.connect("clicked", lambda *_: self.check())
+        offline.set_child(retry)
+        self.offline = offline
+        self.stack.add_named(offline, "offline")
+        self.append(self.stack)
+
+    def open_site(self):
+        Gio.AppInfo.launch_default_for_uri(ac.WEBSITE, None)
+
+    def _bg(self, fn, done):
+        def work():
+            try:
+                res, err = fn(), None
+            except ac.AccountError as e:
+                res, err = None, str(e)
+            GLib.idle_add(lambda: (done(res, err), False)[1])
+        threading.Thread(target=work, daemon=True).start()
+
+    def check(self):
+        self.checked = True
+        self.stack.set_visible_child_name("busy")
+        self._bg(ac.current_user, self.show_user)
+
+    def show_user(self, user, err):
+        if err:
+            self.offline.set_description(err)
+            self.stack.set_visible_child_name("offline")
+        elif user:
+            self.user = user
+            self.show_identity()
+            self.stack.set_visible_child_name("in")
+        else:
+            self.user = None
+            self.show_identity()
+            self.stack.set_visible_child_name("out")
+
+    # -- local identity and profile picture
+    def show_identity(self):
+        u = self.user or {}
+        full = " ".join(x for x in (u.get("first_name"), u.get("last_name")) if x)
+        local = GLib.get_real_name()
+        full = full or (local if local and local != "Unknown" else GLib.get_user_name())
+        self.avatar.set_text(full)
+        self.name.set_label(full)
+        self.mail.set_label(u.get("email") or "Not signed in to Pear ID")
+        path = ac.picture_path()
+        tex = None
+        if path:
+            try:
+                tex = Gdk.Texture.new_from_filename(path)
+            except GLib.Error:
+                tex = None
+        self.avatar.set_custom_image(tex)
+        self.remove_pic.set_visible(tex is not None)
+
+    def pick_picture(self, *_):
+        filt = Gtk.FileFilter(name="Images")
+        filt.add_mime_type("image/*")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(filt)
+        dlg = Gtk.FileDialog(title="Choose a Profile Picture", filters=filters, default_filter=filt)
+        pics = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+        if pics and os.path.isdir(pics):
+            dlg.set_initial_folder(Gio.File.new_for_path(pics))
+
+        def chosen(d, res):
+            try:
+                f = d.open_finish(res)
+            except GLib.Error:
+                return  # cancelled
+            path = f.get_path() if f else None
+            if not path:
+                self.toast("Choose a file saved on this computer")
+                return
+            try:
+                ac.set_picture(path)
+            except ac.AccountError as e:
+                self.toast(str(e))
+                return
+            self.show_identity()
+            self.toast("Profile picture updated")
+        dlg.open(self.get_root(), None, chosen)
+
+    def remove_picture(self, *_):
+        ac.remove_picture()
+        self.show_identity()
+        self.toast("Profile picture removed")
+
+    def sign_in(self, *_):
+        email, pw = self.email.get_text(), self.password.get_text()
+        want_sync = self.sync.get_active()
+        self.signin_btn.set_sensitive(False)
+
+        def work():
+            where = ac.sign_in(email, pw)
+            if want_sync:
+                ac.sync_apps()
+            return where
+
+        def done(where, err):
+            self.signin_btn.set_sensitive(True)
+            if err:
+                self.toast(err)
+                return
+            self.password.set_text("")
+            self.toast("Signed in" + (" · login saved in KDE Wallet" if where == "KDE Wallet" else ""))
+            self.check()
+        self._bg(work, done)
+
+    def do_sync(self):
+        self._bg(ac.sync_apps, lambda res, err: self.toast(
+            err or ("App list synced" if res and res[0] else "Sync failed: " + (res[1][-120:] if res else ""))))
+
+    def confirm_sign_out(self, *_):
+        dlg = Adw.AlertDialog(heading="Sign out of Pear ID?",
+                              body="Removes your login from this computer. pearOS Settings will be "
+                                   "signed out too. To remove this computer from your account's device "
+                                   "list, use account.pearos.xyz.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("out", "Sign Out")
+        dlg.set_response_appearance("out", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.connect("response", lambda d, r: r == "out" and (ac.sign_out(), self.check()))
+        dlg.present(self.get_root())
+
+
 # ---------------------------------------------------------------------- Window
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="PearTools")
-        self.set_default_size(620, 720)
+        self.set_default_size(680, 760)
         self.toasts = Adw.ToastOverlay()
         self.stack = Adw.ViewStack()
+        self.settings = SettingsPage(self.toast)
         self.setup = SetupPage(self.toast)
         self.cleaner = CleanerPage(self.toast)
         self.drives = DrivesPage(self.toast)
+        self.account = AccountPage(self.toast)
+        self.stack.add_titled_with_icon(self.settings, "settings", "Settings",
+                                        "preferences-system-symbolic")
         self.stack.add_titled_with_icon(self.setup, "setup", "Setup", "emblem-system-symbolic")
         self.stack.add_titled_with_icon(self.cleaner, "cleaner", "Cleaner", "edit-clear-all-symbolic")
         self.stack.add_titled_with_icon(self.drives, "drives", "Drives", "drive-harddisk-symbolic")
+        self.stack.add_titled_with_icon(self.account, "account", "Account", "avatar-default-symbolic")
         self.stack.connect("notify::visible-child-name", self.on_tab)
 
         header = Adw.HeaderBar()
@@ -572,6 +1121,10 @@ class Window(Adw.ApplicationWindow):
             self.cleaner.scan()
         elif name == "setup" and not self.setup.scanned:
             self.setup.scan()
+        elif name == "settings" and not self.settings.loaded:
+            self.settings.load()
+        elif name == "account" and not self.account.checked:
+            self.account.check()
 
     def show_tab(self, name):
         self.stack.set_visible_child_name(name)
@@ -589,8 +1142,12 @@ class App(Adw.Application):
             tab = "drives"
         elif "--cleaner" in args:
             tab = "cleaner"
-        else:
+        elif "--account" in args:
+            tab = "account"
+        elif "--setup" in args:
             tab = "setup"
+        else:
+            tab = "settings"
         win.show_tab(tab)
         win.present()
         if "--rename" in args:
