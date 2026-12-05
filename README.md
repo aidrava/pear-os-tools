@@ -1,0 +1,33 @@
+# pear-os-tools
+
+Fixes and small tools for **pearOS Goldwing 26.x** (Debian testing + KDE Plasma 6 on Wayland).
+
+Every script that installs packages first does a dry run with apt and **stops if anything would be removed**.
+
+## scripts/
+
+| Script | What it does | Needs sudo |
+|---|---|---|
+| `fix-drivers.sh` | Installs missing firmware and drivers (Intel microcode, SOF audio, Bluetooth audio, thermald, fwupd), the missing KDE settings pages, and the command-line tools the pearOS Settings app calls but doesn't depend on (`kwriteconfig5`, `pactl`, `balooctl6`, `qdbus`, `convert`, time sync). Turns off a broken VS Code apt source that blocks all updates, then applies pending updates. | yes |
+| `fix-pafari-video.sh` | Installs the GStreamer codecs Pafari (WebKit) needs to play YouTube. | yes |
+| `install-openwhispr.sh` | Installs [OpenWhispr](https://github.com/OpenWhispr/openwhispr), a free open-source alternative to Wispr Flow. Checks the download against the release checksum. Use it with a free Groq API key for cloud transcription. | yes |
+| `chrome-gestures-pearid.sh` | Replaces Chromium with Google Chrome, installs `libinput-tools` and `libsecret-tools`, and fixes `~/.config/systemd` being owned by root, which breaks Screen Time and user services. | yes |
+| `install-gestures.sh` | Mac-style three-finger swipes on KDE Wayland: up = Overview, down = Show Desktop, left/right = switch desktops. Runs `pear-gestures` as a user service. | no |
+
+Log out and back in after `install-openwhispr.sh` and `chrome-gestures-pearid.sh`. Both depend on membership in the `input` group.
+
+## PearCleaner/
+
+A GTK 4 / libadwaita app that scans for and cleans junk files: Trash, thumbnails, app caches, old temp files, npm/pip caches, leftover Chromium data, and (with a password prompt) apt package files, journal logs older than 2 weeks, and old snap versions.
+
+```
+./PearCleaner/install.sh
+```
+
+Then open **Pear Cleaner** from the app menu. It skips caches of apps and services that are running, never follows symlinks, only deletes inside the junk folders it knows about, and asks before cleaning.
+
+## Known pearOS issues these work around
+
+- Pear Intelligence (Piri) can't run: `piri-voice` isn't shipped in any package.
+- Turning off auto-login in Settings doesn't work: the app writes `User=` but looks for `AutoLogin=`.
+- KDE Wallet is disabled by default. Apps like VS Code, Chromium and Pafari then can't store sign-ins.
