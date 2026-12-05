@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs PearTools (Setup + Cleaner + Drives + Account) for the current user and removes the older
+# Installs PearTools (Settings + Setup + Cleaner + Drives + Account) for the current user and removes the older
 # separate Pear Cleaner / Rename Drive apps. With sudo it also lets admin users
 # mount/unmount internal drives without a password (pass --no-sudo to skip that).
 set -euo pipefail
@@ -18,6 +18,10 @@ mkdir -p "$DEST" "$HOME/.local/bin" "$APPS" "$HOME/.local/share/nautilus/scripts
 install -m755 "$DIR/peartools.py" "$DEST/peartools.py"
 install -m644 "$DIR/cleaner_core.py" "$DIR/drives_core.py" "$DIR/fixes_core.py" "$DIR/account_core.py" "$DIR/settings_core.py" "$DIR/pear-gestures.service" "$DEST/"
 install -m755 "$DIR/pear-gestures" "$DEST/pear-gestures"
+install -Dm644 "$DIR/xyz.pearos.PearTools.svg" \
+  "$HOME/.local/share/icons/hicolor/scalable/apps/xyz.pearos.PearTools.svg"
+command -v gtk-update-icon-cache >/dev/null && \
+  gtk-update-icon-cache -qtf "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 ln -sf "$DEST/peartools.py" "$HOME/.local/bin/peartools"
 sed "s#^Exec=peartools#Exec=$HOME/.local/bin/peartools#" "$DIR/xyz.pearos.PearTools.desktop" > "$APPS/xyz.pearos.PearTools.desktop"
 # Files (Nautilus) right-click > Scripts > Rename Drive

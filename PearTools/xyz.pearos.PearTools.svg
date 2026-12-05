@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8FE36A"/>
+      <stop offset="1" stop-color="#2E9E4B"/>
+    </linearGradient>
+    <linearGradient id="pear" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E8F3E4"/>
+    </linearGradient>
+    <linearGradient id="tool" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4A5563"/>
+      <stop offset="1" stop-color="#1F2630"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#0B3A18" flood-opacity="0.35"/>
+    </filter>
+    <mask id="headcut">
+      <rect x="-200" y="-200" width="400" height="400" fill="#fff"/>
+      <rect x="-34" y="-150" width="68" height="110" rx="10" fill="#000"/>
+    </mask>
+  </defs>
+
+  <!-- macOS-style rounded square -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="none"
+        stroke="#ffffff" stroke-opacity="0.25" stroke-width="4"/>
+
+  <!-- pear -->
+  <g filter="url(#shadow)">
+    <path d="M512 300 C452 300 424 348 424 408 C424 468 388 500 356 560
+             C314 640 334 760 424 802 C474 826 550 826 600 802
+             C690 760 710 640 668 560 C636 500 600 468 600 408
+             C600 348 572 300 512 300 Z" fill="url(#pear)"/>
+    <rect x="500" y="224" width="24" height="96" rx="12" fill="#6B4A2B"
+          transform="rotate(12 512 300)"/>
+    <path d="M532 276 C560 214 640 196 690 214 C664 268 592 300 532 276 Z" fill="#46B35A"/>
+  </g>
+
+  <!-- wrench across the pear -->
+  <g transform="translate(512 600) rotate(-45)">
+    <rect x="-30" y="-20" width="60" height="230" rx="30" fill="url(#tool)"/>
+    <g mask="url(#headcut)" transform="translate(0 -12)">
+      <circle cx="0" cy="-70" r="88" fill="url(#tool)"/>
+    </g>
+  </g>
+</svg>

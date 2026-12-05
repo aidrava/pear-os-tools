@@ -169,6 +169,9 @@ def sync_apps():
 FACE = os.path.expanduser("~/.face")
 FACE_ICON = os.path.expanduser("~/.face.icon")
 ACCOUNTS_PATH = "/org/freedesktop/Accounts/User%d" % os.getuid()
+# The pearOS login screen theme (sddm pearOS-dark) always shows this one file.
+LOGIN_FACE = "/usr/share/extras/.face.icon"
+LOGIN_BACKUP = os.path.expanduser("~/.local/share/peartools/login-face-original.png")
 
 
 def picture_path():
@@ -219,6 +222,29 @@ def set_picture(src):
     except (OSError, GLib.Error) as e:
         raise AccountError(f"Couldn't save the picture: {e}")
     _accounts_icon(FACE_ICON)
+    return set_login_picture(FACE_ICON)
+
+
+def set_login_picture(src):
+    """Copy src to the login screen picture. Returns None when done, or the pkexec command
+    to run when the file isn't writable (pearOS normally makes it writable by everyone)."""
+    if not os.path.isdir(os.path.dirname(LOGIN_FACE)):
+        return None  # not the pearOS login theme
+    if os.path.exists(LOGIN_FACE) and not os.path.exists(LOGIN_BACKUP):
+        try:
+            os.makedirs(os.path.dirname(LOGIN_BACKUP), exist_ok=True)
+            with open(LOGIN_FACE, "rb") as a, open(LOGIN_BACKUP, "wb") as b:
+                b.write(a.read())
+        except OSError:
+            pass
+    try:
+        with open(src, "rb") as a:
+            data = a.read()
+        with open(LOGIN_FACE, "wb") as b:  # in place: keeps owner and permissions
+            b.write(data)
+        return None
+    except OSError:
+        return ["pkexec", "/usr/bin/install", "-m644", src, LOGIN_FACE]
 
 
 def remove_picture():
@@ -229,6 +255,9 @@ def remove_picture():
         except OSError:
             pass
     _accounts_icon("")
+    if os.path.exists(LOGIN_BACKUP):  # put back the login picture pearOS shipped
+        return set_login_picture(LOGIN_BACKUP)
+    return None
 
 
 def _accounts_icon(path):

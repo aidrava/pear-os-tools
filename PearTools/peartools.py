@@ -33,6 +33,8 @@ import account_core as ac  # noqa: E402
 import settings_core as sc  # noqa: E402
 
 APP_ID = "xyz.pearos.PearTools"
+# For README screenshots: hide the real name, picture and time zone.
+DEMO = os.environ.get("PEARTOOLS_SCREENSHOT") == "1"
 
 
 # -------------------------------------------------------------------- Settings
@@ -174,8 +176,9 @@ class SettingsPage(Gtk.Box):
         if st["tzs"]:
             self.tz_names = list(st["tzs"])
             self.tz.set_model(Gtk.StringList.new([n.replace("_", " ") for n in self.tz_names]))
-            if t and t["timezone"] in self.tz_names:
-                self.tz.set_selected(self.tz_names.index(t["timezone"]))
+            tz = "UTC" if DEMO else (t["timezone"] if t else None)
+            if tz in self.tz_names:
+                self.tz.set_selected(self.tz_names.index(tz))
         if st["clock"]:
             self.h24.set_active(st["clock"]["h24"])
             self.secs.set_active(st["clock"]["seconds"])
@@ -493,7 +496,10 @@ class DrivesPage(Gtk.Box):
         if mounted and p["free"] is not None:
             bits.insert(0, f"{dc.human(p['free'])} free of {dc.human(p['total'])}")
             bits = bits[:1] + bits[2:]
-        bits.append(p["mounts"][0] if mounted else "not mounted")
+        where = p["mounts"][0] if mounted else "not mounted"
+        if DEMO:
+            where = where.replace(f"/{GLib.get_user_name()}/", "/user/")
+        bits.append(where)
         row = Adw.ActionRow(title=GLib.markup_escape_text(name),
                             subtitle=GLib.markup_escape_text(" · ".join(bits)),
                             subtitle_lines=2)
@@ -1000,10 +1006,12 @@ class AccountPage(Gtk.Box):
         full = " ".join(x for x in (u.get("first_name"), u.get("last_name")) if x)
         local = GLib.get_real_name()
         full = full or (local if local and local != "Unknown" else GLib.get_user_name())
+        if DEMO:
+            full = "Pear User"
         self.avatar.set_text(full)
         self.name.set_label(full)
         self.mail.set_label(u.get("email") or "Not signed in to Pear ID")
-        path = ac.picture_path()
+        path = None if DEMO else ac.picture_path()
         tex = None
         if path:
             try:
@@ -1033,18 +1041,26 @@ class AccountPage(Gtk.Box):
                 self.toast("Choose a file saved on this computer")
                 return
             try:
-                ac.set_picture(path)
+                admin = ac.set_picture(path)
             except ac.AccountError as e:
                 self.toast(str(e))
                 return
             self.show_identity()
-            self.toast("Profile picture updated")
+            self.finish_login_picture(admin, "Profile picture updated, including the login screen")
         dlg.open(self.get_root(), None, chosen)
 
     def remove_picture(self, *_):
-        ac.remove_picture()
+        admin = ac.remove_picture()
         self.show_identity()
-        self.toast("Profile picture removed")
+        self.finish_login_picture(admin, "Profile picture removed")
+
+    def finish_login_picture(self, admin_cmd, ok_msg):
+        """admin_cmd: None if the login screen picture is done, else a pkexec command."""
+        if not admin_cmd:
+            self.toast(ok_msg)
+            return
+        sc._async_cmd(admin_cmd, lambda err: self.toast(
+            ok_msg if not err else "Picture updated, but not on the login screen: " + err))
 
     def sign_in(self, *_):
         email, pw = self.email.get_text(), self.password.get_text()
@@ -1086,7 +1102,7 @@ class AccountPage(Gtk.Box):
 # ---------------------------------------------------------------------- Window
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="PearTools")
+        super().__init__(application=app, title="PearTools", icon_name=APP_ID)
         self.set_default_size(680, 760)
         self.toasts = Adw.ToastOverlay()
         self.stack = Adw.ViewStack()
