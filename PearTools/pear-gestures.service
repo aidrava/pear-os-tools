@@ -1,0 +1,12 @@
+[Unit]
+Description=Mac-style 3-finger touchpad swipes (KDE Wayland)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/pear-gestures
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

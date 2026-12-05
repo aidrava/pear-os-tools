@@ -4,7 +4,9 @@ Fixes and small tools for **pearOS Goldwing 26.x** (Debian testing + KDE Plasma 
 
 Every script that installs packages first does a dry run with apt and **stops if anything would be removed**.
 
-## scripts/
+## scripts/ (fallback)
+
+PearTools' **Setup** tab does all of this with on/off switches. These scripts are the same fixes for running from a terminal, for example if the app won't start.
 
 | Script | What it does | Needs sudo |
 |---|---|---|
@@ -18,8 +20,9 @@ Log out and back in after `install-openwhispr.sh` and `chrome-gestures-pearid.sh
 
 ## PearTools/
 
-One GTK 4 / libadwaita app with two tabs:
+One GTK 4 / libadwaita app with three tabs:
 
+- **Setup** scans your hardware (CPU, graphics, Wi‑Fi, Bluetooth, audio, touchpad) and system, then lists every fix that applies: drivers and firmware for your exact hardware, missing Settings pages, pending updates, time sync, KDE Wallet, video codecs, fonts, Chrome, OpenWhispr, gestures and more. Each fix shows whether it's applied, recommended or optional, and you switch it on or off. Changes run together after one password prompt, with a live log. Every package change is checked with an apt dry run first and skipped if it would remove anything else. Driver and firmware fixes can't be undone from the app, because removing them can break hardware.
 - **Cleaner** scans for junk and cleans it: Trash, thumbnails, app caches, old temp files, npm/pip caches, leftover Chromium data, and (after a password prompt) apt package files, journal logs older than 2 weeks, and old snap versions. It skips caches of apps and services that are running, never follows symlinks, only deletes inside the junk folders it knows about, and asks before cleaning.
 - **Drives** lists every drive and partition with free space. You can open, mount, unmount or rename each one (like renaming a drive in Windows). The root filesystem is listed too. Drives plugged in later appear automatically.
 

@@ -1,0 +1,76 @@
+#!/usr/bin/python3 -I
+"""Mac-style 3-finger touchpad swipes for KDE Plasma Wayland.
+
+up    -> Overview (Mission Control)
+down  -> Show Desktop
+left  -> next desktop to the right (like swiping between macOS Spaces)
+right -> previous desktop to the left
+
+Reads gestures with `libinput debug-events` (needs the 'input' group)
+and triggers KWin's own built-in actions, so it survives KDE updates.
+"""
+import re
+import subprocess
+import sys
+
+FINGERS = 3
+THRESHOLD = 60.0  # minimum travel (libinput units) before a swipe counts
+
+ACTIONS = {
+    "up": "Overview",
+    "down": "Show Desktop",
+    "left": "Switch One Desktop to the Right",
+    "right": "Switch One Desktop to the Left",
+}
+
+LINE = re.compile(
+    r"GESTURE_SWIPE_(BEGIN|UPDATE|END)\s+\+?[\d.]+s\s+(\d+)"
+    r"(?:\s+(-?[\d.]+)/\s*(-?[\d.]+))?(\s+cancelled)?"
+)
+
+
+def trigger(direction):
+    name = ACTIONS[direction]
+    subprocess.run(
+        ["qdbus6", "org.kde.kglobalaccel", "/component/kwin",
+         "org.kde.kglobalaccel.Component.invokeShortcut", name],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
+
+
+def main():
+    proc = subprocess.Popen(
+        ["libinput", "debug-events"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
+    )
+    dx = dy = 0.0
+    active = False
+    for raw in proc.stdout:
+        m = LINE.search(raw)
+        if not m:
+            continue
+        phase, fingers = m.group(1), int(m.group(2))
+        if fingers != FINGERS:
+            active = False
+            continue
+        if phase == "BEGIN":
+            dx = dy = 0.0
+            active = True
+        elif phase == "UPDATE" and active and m.group(3) is not None:
+            dx += float(m.group(3))
+            dy += float(m.group(4))
+        elif phase == "END" and active:
+            active = False
+            if m.group(5):  # cancelled
+                continue
+            if max(abs(dx), abs(dy)) < THRESHOLD:
+                continue
+            if abs(dx) > abs(dy):
+                trigger("right" if dx > 0 else "left")
+            else:
+                trigger("down" if dy > 0 else "up")
+    return proc.wait()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
