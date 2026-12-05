@@ -16,15 +16,19 @@ Every script that installs packages first does a dry run with apt and **stops if
 
 Log out and back in after `install-openwhispr.sh` and `chrome-gestures-pearid.sh`. Both depend on membership in the `input` group.
 
-## PearCleaner/
+## PearTools/
 
-A GTK 4 / libadwaita app that scans for and cleans junk files: Trash, thumbnails, app caches, old temp files, npm/pip caches, leftover Chromium data, and (with a password prompt) apt package files, journal logs older than 2 weeks, and old snap versions.
+One GTK 4 / libadwaita app with two tabs:
+
+- **Cleaner** scans for junk and cleans it: Trash, thumbnails, app caches, old temp files, npm/pip caches, leftover Chromium data, and (after a password prompt) apt package files, journal logs older than 2 weeks, and old snap versions. It skips caches of apps and services that are running, never follows symlinks, only deletes inside the junk folders it knows about, and asks before cleaning.
+- **Drives** lists every drive and partition with free space. You can open, mount, unmount or rename each one (like renaming a drive in Windows). The root filesystem is listed too. Drives plugged in later appear automatically.
 
 ```
-./PearCleaner/install.sh
+./PearTools/install.sh            # installs for your user + passwordless mount rule (sudo)
+./PearTools/install.sh --no-sudo  # skip the mount rule
 ```
 
-Then open **Pear Cleaner** from the app menu. It skips caches of apps and services that are running, never follows symlinks, only deletes inside the junk folders it knows about, and asks before cleaning.
+Open **PearTools** from the app menu, or right-click in Files and choose **Scripts → Rename Drive**. The mount rule (`50-pear-udisks-mount.rules`) lets admin users in the active session mount and unmount internal drives without a password. Renaming still asks for one.
 
 ## Known pearOS issues these work around
 

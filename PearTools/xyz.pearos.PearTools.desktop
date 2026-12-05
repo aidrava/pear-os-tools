@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=PearTools
+GenericName=System Tools
+Comment=Clean junk files and manage drives: mount, unmount, rename
+Exec=peartools
+Icon=bleachbit
+Terminal=false
+Categories=System;
+Keywords=clean;cache;temp;junk;disk;drive;mount;unmount;rename;partition;
+StartupWMClass=xyz.pearos.PearTools
+Actions=Cleaner;Drives;
+
+[Desktop Action Cleaner]
+Name=Cleaner
+Exec=peartools --cleaner
+
+[Desktop Action Drives]
+Name=Drives
+Exec=peartools --drives

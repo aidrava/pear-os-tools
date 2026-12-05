@@ -1,5 +1,4 @@
-#!/usr/bin/python3 -I
-"""Pear Cleaner: scans and cleans caches, temp files, trash and other junk.
+"""PearTools cleaner logic: scans and cleans caches, temp files, trash and other junk.
 
 Safety rules:
   * Only deletes inside a fixed list of known junk locations.
@@ -14,14 +13,8 @@ import os
 import shutil
 import stat
 import subprocess
-import threading
 import time
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 HOME = os.path.expanduser("~")
 UID = os.getuid()
@@ -297,141 +290,3 @@ def scan():
         if not c.admin:
             c.size = sum(s for _, s in c.items)
     return cats
-
-
-class Window(Adw.ApplicationWindow):
-    def __init__(self, app):
-        super().__init__(application=app, title="Pear Cleaner")
-        self.set_default_size(560, 700)
-        self.cats, self.rows = [], {}
-
-        self.toasts = Adw.ToastOverlay()
-        view = Adw.ToolbarView()
-        header = Adw.HeaderBar()
-        self.scan_btn = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Scan again")
-        self.scan_btn.connect("clicked", lambda *_: self.start_scan())
-        header.pack_start(self.scan_btn)
-        view.add_top_bar(header)
-
-        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
-        spinner_page = Adw.StatusPage(title="Scanning…",
-                                      description="Looking for junk files")
-        spinner = Gtk.Spinner(spinning=True, width_request=48, height_request=48)
-        spinner_page.set_child(spinner)
-        self.stack.add_named(spinner_page, "scan")
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.summary = Adw.StatusPage(icon_name="edit-clear-all-symbolic",
-                                      title="", description="")
-        self.summary.set_vexpand(False)
-        box.append(self.summary)
-        self.page = Adw.PreferencesPage()
-        self.page.set_vexpand(True)
-        self.group = Adw.PreferencesGroup()
-        self.page.add(self.group)
-        box.append(self.page)
-
-        self.clean_btn = Gtk.Button(label="Clean", halign=Gtk.Align.CENTER,
-                                    margin_top=12, margin_bottom=18)
-        self.clean_btn.add_css_class("suggested-action")
-        self.clean_btn.add_css_class("pill")
-        self.clean_btn.connect("clicked", self.confirm_clean)
-        box.append(self.clean_btn)
-        self.stack.add_named(box, "results")
-
-        self.toasts.set_child(self.stack)
-        view.set_content(self.toasts)
-        self.set_content(view)
-        self.start_scan()
-
-    # scanning
-    def start_scan(self):
-        self.stack.set_visible_child_name("scan")
-        self.scan_btn.set_sensitive(False)
-        threading.Thread(target=lambda: GLib.idle_add(self.show_results, scan()),
-                         daemon=True).start()
-
-    def show_results(self, cats):
-        self.cats = cats
-        self.page.remove(self.group)
-        self.group = Adw.PreferencesGroup()
-        self.page.add(self.group)
-        self.rows = {}
-        for c in cats:
-            row = Adw.ActionRow(title=c.title, subtitle=c.subtitle)
-            row.set_subtitle_lines(3)
-            row.add_prefix(Gtk.Image(icon_name=c.icon))
-            check = Gtk.CheckButton(active=c.default and c.size > 0, valign=Gtk.Align.CENTER)
-            check.set_sensitive(c.size > 0)
-            check.connect("toggled", lambda *_: self.update_total())
-            size = Gtk.Label(label=fmt(c.size) if c.size else "Clean")
-            size.add_css_class("dim-label" if not c.size else "heading")
-            row.add_suffix(size)
-            row.add_suffix(check)
-            row.set_activatable_widget(check)
-            det = c.detail()
-            if det:
-                row.set_tooltip_text(det)
-            self.group.add(row)
-            self.rows[c.key] = check
-        self.update_total()
-        self.scan_btn.set_sensitive(True)
-        self.stack.set_visible_child_name("results")
-        return False
-
-    def selected(self):
-        return [c for c in self.cats if self.rows[c.key].get_active()]
-
-    def update_total(self):
-        total = sum(c.size for c in self.selected())
-        everything = sum(c.size for c in self.cats)
-        self.summary.set_title(fmt(everything) if everything else "All clean")
-        self.summary.set_description(f"{fmt(total)} selected to clean"
-                                     if everything else "Nothing to clean right now")
-        self.clean_btn.set_sensitive(total > 0)
-        self.clean_btn.set_label(f"Clean {fmt(total)}" if total else "Clean")
-
-    # cleaning
-    def confirm_clean(self, *_):
-        sel = self.selected()
-        lines = "\n".join(f"• {c.title} — {fmt(c.size)}" for c in sel)
-        dlg = Adw.AlertDialog(heading="Clean these items?",
-                              body=lines + "\n\nThis can't be undone.")
-        dlg.add_response("cancel", "Cancel")
-        dlg.add_response("clean", "Clean")
-        dlg.set_response_appearance("clean", Adw.ResponseAppearance.DESTRUCTIVE)
-        dlg.connect("response", lambda d, r: r == "clean" and self.do_clean(sel))
-        dlg.present(self)
-
-    def do_clean(self, sel):
-        self.stack.set_visible_child_name("scan")
-
-        def work():
-            freed = 0
-            for c in sel:
-                if c.admin:
-                    r = subprocess.run(["pkexec", "/bin/sh", "-c", c.admin_cmd])
-                    if r.returncode == 0:
-                        freed += c.size
-                else:
-                    freed += c.clean()
-            GLib.idle_add(self.after_clean, freed)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def after_clean(self, freed):
-        self.toasts.add_toast(Adw.Toast(title=f"Freed {fmt(freed)}", timeout=4))
-        self.start_scan()
-        return False
-
-
-class App(Adw.Application):
-    def __init__(self):
-        super().__init__(application_id="xyz.pearos.Cleaner")
-
-    def do_activate(self):
-        (self.props.active_window or Window(self)).present()
-
-
-if __name__ == "__main__":
-    App().run(None)

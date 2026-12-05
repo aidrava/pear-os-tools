@@ -1,0 +1,18 @@
+// Let admin users (sudo group) at the local, active session mount and unmount
+// internal drives without a password, like Windows does for its own drives.
+// Renaming, formatting and partitioning still ask for a password.
+polkit.addRule(function(action, subject) {
+    var allowed = [
+        "org.freedesktop.udisks2.filesystem-mount",
+        "org.freedesktop.udisks2.filesystem-mount-system",
+        "org.freedesktop.udisks2.filesystem-unmount-others",
+        "org.freedesktop.udisks2.encrypted-unlock",
+        "org.freedesktop.udisks2.encrypted-unlock-system",
+        "org.freedesktop.udisks2.power-off-drive",
+        "org.freedesktop.udisks2.eject-media"
+    ];
+    if (allowed.indexOf(action.id) >= 0 && subject.local && subject.active &&
+        subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+});
